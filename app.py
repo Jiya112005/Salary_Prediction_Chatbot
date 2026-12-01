@@ -3,6 +3,7 @@ import streamlit as st
 import pandas as pd
 import os
 import altair as alt
+from pathlib import Path
 
 # --- LangChain Imports ---
 from langchain_chroma import Chroma
@@ -10,10 +11,12 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
 from dotenv import load_dotenv
+
 # ---------- CONFIGURATION ----------
-load_dotenv()
-VECTOR_DB_PATH = "./chroma_langchain_db"
-PLACEHOLDER_IMAGE_URL = "web_img.png"  
+APP_DIR = Path(__file__).resolve().parent
+VECTOR_DB_PATH = APP_DIR / "chroma_langchain_db"
+IMAGE_PATH = APP_DIR / "web_img.png"
+load_dotenv(APP_DIR / ".env")
 
 # ---------- PAGE CONFIG ----------
 st.set_page_config(
@@ -31,42 +34,38 @@ st.markdown("""
 [data-testid="stSidebar"] h2, [data-testid="stSidebar"] label { color: white !important; font-weight: 700 !important; }
 
 /* Form & Inputs */
-.section { background: #ffffff; border-radius: 20px; padding: 28px 30px; box-shadow: 0px 6px 18px rgba(95, 44, 130, 0.15); margin-bottom: 25px; }
 label { font-weight: 700 !important; color: #4a0072 !important; }
 div.stButton > button { background: linear-gradient(to right, #9c27b0, #ff9a9e); color: white; border: none; border-radius: 10px; padding: 12px 35px; font-weight: 600; }
 div.stButton > button:hover { transform: scale(1.05); }
 
-/* Custom Chatbot Button Styling (For redirection) */
-.redirect-button button { 
-    background: linear-gradient(to right, #5f2c82, #9c27b0) !important;
-    color: white !important;
-    border: none;
-    border-radius: 10px;
-    padding: 12px 35px;
-    font-weight: 600;
-    margin-top: 15px;
-}
-/* Metric & Insights */
-.metric-container h2 { 
-    color: white !important; 
-    background: linear-gradient(45deg, #4a0072, #9c27b0); 
-    padding: 20px; 
-    border-radius: 15px; 
-    text-align: center;
-    box-shadow: 0px 4px 10px rgba(0,0,0,0.1);
-}
-.insight-box { background-color: #f3e5f5; border-left: 5px solid #9c27b0; padding: 15px; border-radius: 10px; margin-top: 15px; }
-
-/* Chat Bubbles (For better response formatting) */
+/* Chat messages */
 [data-testid="stChatMessage"] {
     background-color: #fff;
+    color: #2c003e;
     padding: 10px 15px;
     border-radius: 15px;
     box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    overflow-wrap: anywhere;
+    max-width: 900px;
+    margin-left: auto;
+    margin-right: auto;
 }
-[data-testid="stChatMessage"]:has(div.stMarkdown > p:first-child:contains("Initial Prediction Analysis")) {
-    background-color: #e6e6fa; /* Light purple for initial analysis */
-    border-left: 5px solid #4a0072;
+
+[data-testid="stChatInput"] {
+    max-width: 900px;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+@media (max-width: 768px) {
+    [data-testid="stChatMessage"] {
+        padding: 8px 10px;
+    }
+
+    [data-testid="stChatMessage"],
+    [data-testid="stChatInput"] {
+        max-width: 100%;
+    }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -75,14 +74,12 @@ div.stButton > button:hover { transform: scale(1.05); }
 @st.cache_resource
 def load_data():
     try:
-        model = joblib.load('salary_pipeline.pkl')
-        data = pd.read_csv('cleaned_salary.csv',nrows=3000)
+        model = joblib.load(APP_DIR / "salary_pipeline.pkl")
+        data = pd.read_csv(APP_DIR / "cleaned_salary.csv", nrows=3000)
         return model, data
     except Exception as e:
         st.error(f"Failed to load ML files: {e}")
         return None, None
-
-# model_pred, data = load_data()
 
 # ---------- SIMPLE RAG WRAPPER ----------
 class SimpleRAG:
@@ -140,12 +137,12 @@ def get_rag_chain():
         embeddings = HuggingFaceEmbeddings(model_name='all-MiniLM-L6-v2')
 
         
-        if not os.path.exists(VECTOR_DB_PATH):
+        if not VECTOR_DB_PATH.exists():
             st.error(f"⚠️ Database not found at {VECTOR_DB_PATH}. Please run 'python vector.py' first.")
             return None
 
         vectorstore = Chroma(
-            persist_directory=VECTOR_DB_PATH,
+            persist_directory=str(VECTOR_DB_PATH),
             embedding_function=embeddings,
             collection_name="salary_explanations"  # Important: Must match vector.py
         )
@@ -181,8 +178,6 @@ if "messages" not in st.session_state:
     st.session_state.messages = [{"role": "assistant", "content": "Hello! I am your AI assistant. Get a prediction first, then ask me anything about your career."}]
 if 'last_prediction' not in st.session_state:
     st.session_state.last_prediction = None
-if 'new_prediction_made' not in st.session_state:
-    st.session_state.new_prediction_made = False
 
 # ---------- UI FUNCTIONS ----------
 def salary_prediction_ui():
@@ -212,7 +207,7 @@ def salary_prediction_ui():
             submitted = st.form_submit_button("🔮 Predict Salary", type="primary")
 
     with right:
-        st.image(PLACEHOLDER_IMAGE_URL, width=300, caption="")
+        st.image(IMAGE_PATH, use_container_width=True)
     if submitted:
         # Prediction Logic
         final_job = job_title if job_title != "Other" else "Software Engineer"
@@ -233,26 +228,24 @@ def salary_prediction_ui():
         # Display Result
         left.success(f"### 💰 Estimated Salary: {formatted_salary}")
 
-        spinner_placeholder = st.empty()
         if rag_chain:
-            with spinner_placeholder.container():
-                with st.spinner("AI Agent is analyzing market data..."):
-                    query = f"Analyze this profile: {final_job} with {experience_year} years experience. Predicted salary is {formatted_salary}."
-                    try:
-                        # rag_chain.invoke accepts a dict like {"input": query}
-                        analysis = rag_chain.invoke({"input": query})
+            with st.spinner("AI Agent is analyzing market data..."):
+                query = f"Analyze this profile: {final_job} with {experience_year} years experience. Predicted salary is {formatted_salary}."
+                try:
+                    analysis = rag_chain.invoke({"input": query})
 
-                        left.info("### 💡 AI Career Analysis")
-                        left.write(analysis)
+                    left.info("### 💡 AI Career Analysis")
+                    left.write(analysis)
 
-                        st.session_state.messages.append({"role": "assistant", "content": f"**Analysis:** {analysis}"})
-                    except Exception as e:
-                        st.error(f"RAG Invocation Error: {e}")
+                    st.session_state.messages.append({"role": "assistant", "content": f"**Analysis:** {analysis}"})
+                except Exception as e:
+                    st.error(f"RAG Invocation Error: {e}")
         else:
             st.error("AI Agent is not connected. Check logs.")
 
 def chatbot_ui():
     st.markdown("<h1>🤖 AI Career Coach Chatbot</h1>", unsafe_allow_html=True)
+    st.caption("Ask about career planning, salary negotiation, professional skills, or job-market trends.")
 
     for msg in st.session_state["messages"]:
         st.chat_message(msg["role"]).write(msg["content"])
@@ -273,7 +266,7 @@ def chatbot_ui():
                     st.session_state.messages.append({"role": "assistant", "content": answer})
                     st.chat_message("assistant").write(answer)
                 except Exception as e:
-                    st.error(f"Ollama Error: {e}")
+                    st.error(f"AI response error: {e}")
         else:
             st.error("AI Agent is not connected. Check logs.")
 
@@ -282,7 +275,7 @@ def data_analysis_ui():
     st.markdown("<h1>📊 ML Data Analysis</h1>", unsafe_allow_html=True)
     st.markdown("#### **Project Component: ML Engineering (Transparency & Insights)**")
     st.info("These charts visualize the distribution and relationships in the training data used to build the salary prediction model.")
-    model_pred,data = load_data()
+    _, data = load_data()
     if data is None:
         st.error("Cannot load analysis data. Please check 'cleaned_salary.csv'.")
         return
@@ -334,9 +327,6 @@ def data_analysis_ui():
     
 # ---------- MAIN ----------
 def main():
-    if "current_page" not in st.session_state:
-        st.session_state["current_page"] = "Salary Prediction"
-
     st.sidebar.title("Navigation")
     page = st.sidebar.radio("Go to", ["Salary Prediction", "AI Chatbot", "Data Analysis"])
 
